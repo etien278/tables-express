@@ -10,6 +10,8 @@ import android.os.SystemClock;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -20,6 +22,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Locale;
 
 /**
  * Reconnaissance vocale du téléphone pour Tables Express.
@@ -40,6 +44,13 @@ public class VoixPlugin extends Plugin {
     private boolean running = false;
     private String lang = "fr-FR";
     private int failures = 0;
+
+    // Voix du téléphone pour énoncer le calcul. Pendant qu'elle parle, l'écoute est en pause
+    // pour que le micro ne prenne pas « sept fois huit » pour une réponse.
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private boolean paused = false;
+    private final HashMap<String, PluginCall> speaking = new HashMap<>();
     // reconnaissance sur le téléphone (plus rapide, guidée vers les nombres) si disponible
     private boolean onDevice = false;
     private boolean onDeviceTried = false;
@@ -50,6 +61,64 @@ public class VoixPlugin extends Plugin {
             "treize","quatorze","quinze","seize","vingt","trente","quarante","cinquante","soixante",
             "soixante-dix","quatre-vingt","quatre-vingt-dix","cent","cent dix","cent vingt et un"};
         for (String x : w) NUMBERS.add(x);
+    }
+
+    @Override
+    public void load() {
+        tts = new TextToSpeech(getContext(), status -> {
+            if (status != TextToSpeech.SUCCESS) return;
+            int r = tts.setLanguage(Locale.FRANCE);
+            ttsReady = r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED;
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) {}
+                @Override public void onDone(String id) { spoken(id, true); }
+                @Override public void onError(String id) { spoken(id, false); }
+                @Override public void onStop(String id, boolean interrupted) { spoken(id, false); }
+            });
+        });
+    }
+
+    /** Fin de l'énoncé : on relance l'écoute (module neuf) puis on prévient la page. */
+    private void spoken(String id, boolean ok) {
+        main.post(() -> {
+            PluginCall call = speaking.remove(id);
+            if (speaking.isEmpty() && paused) {
+                paused = false;
+                if (running) restart(150, true);
+            }
+            if (call != null) {
+                JSObject ret = new JSObject();
+                ret.put("spoken", ok);
+                call.resolve(ret);
+            }
+        });
+    }
+
+    /** Énonce un texte en français ; se termine quand la phrase est dite. */
+    @PluginMethod
+    public void speak(PluginCall call) {
+        final String text = call.getString("text", "");
+        main.post(() -> {
+            if (tts == null || !ttsReady || text.isEmpty()) {
+                JSObject ret = new JSObject();
+                ret.put("spoken", false);
+                call.resolve(ret);
+                return;
+            }
+            // pause de l'écoute pendant l'énoncé
+            paused = true;
+            session++;
+            main.removeCallbacksAndMessages(null);
+            try { if (recognizer != null) recognizer.cancel(); } catch (Exception ignored) {}
+            final String id = "q" + SystemClock.elapsedRealtime();
+            speaking.put(id, call);
+            Bundle params = new Bundle();
+            tts.setSpeechRate(0.95f);
+            int r = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, id);
+            if (r != TextToSpeech.SUCCESS) spoken(id, false);
+            // sécurité : on n'attend jamais plus de 4 s
+            main.postDelayed(() -> { if (speaking.containsKey(id)) spoken(id, false); }, 4000);
+        });
     }
 
     @PluginMethod
@@ -119,6 +188,7 @@ public class VoixPlugin extends Plugin {
     protected void handleOnDestroy() {
         main.post(() -> {
             running = false;
+            if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
             if (recognizer != null) {
                 recognizer.destroy();
                 recognizer = null;
@@ -127,7 +197,7 @@ public class VoixPlugin extends Plugin {
     }
 
     private void listen(boolean fresh) {
-        if (!running) return;
+        if (!running || paused) return;
         try {
             // nouveau numéro d'abord : les messages de l'ancien module seront ignorés
             final int id = ++session;
