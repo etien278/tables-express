@@ -776,20 +776,34 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
     show("game");
     $("pad").hidden = mode!=="pad"; $("micLine").hidden = mode!=="voice";
     if(mode==="voice" && SR){ setupRecognition(); wantRec=true; if(!recRunning){ try{rec.start();}catch(e){} } }
-    if(mode==="voice" && NativeSR){ nativeBegin(); }
+    // dans l'appli, le micro démarre après le compte à rebours (sinon il entendrait « 3, 2, 1, partez »)
+    if(mode==="voice" && NativeSR && !sayAloud){ nativeBegin(); }
     // petit compte à rebours pour laisser le micro démarrer
-    const steps=["3","2","1"]; let s=0;
+    const steps=["3","2","1","Partez !"]; let s=0;
     $("feedback").textContent=""; $("answer").textContent="";
     $("question").textContent="Prêt ?";
-    const tick=()=>{ if(!playing) return; if(s<steps.length){ $("question").textContent=steps[s++]; setTimeout(tick,600);} else ask(); };
+    // compte à rebours affiché, et dit à voix haute si l'énoncé est activé ; chaque étape dure au moins 0,8 s
+    const tick=async()=>{
+      if(!playing) return;
+      if(s<steps.length){
+        const word=steps[s++]; const t0=performance.now();
+        $("question").textContent=word;
+        if(sayAloud) await sayText(word.replace(" !",""));
+        const wait=Math.max(0,800-(performance.now()-t0));
+        setTimeout(tick, s===steps.length ? Math.max(wait,500) : wait);
+      } else {
+        if(mode==="voice" && NativeSR && sayAloud) nativeBegin();
+        ask();
+      }
+    };
     setTimeout(tick,500);
   }
   function showErr(m){ $("setupErr").textContent=m; $("setupErr").hidden=false; }
 
   // ---------- Énoncé du calcul à voix haute ----------
   // se termine quand la phrase est dite (au plus 4 s) ; ne bloque jamais la partie
-  function sayCalc(a,b){
-    const text=a+" fois "+b;
+  function sayCalc(a,b){ return sayText(a+" fois "+b); }
+  function sayText(text){
     if(NativeSR) return NativeSR.speak({text}).then(r=>!!(r&&r.spoken)).catch(()=>false);
     if(!("speechSynthesis" in window)) return Promise.resolve(false);
     return new Promise(res=>{

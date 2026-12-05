@@ -1,5 +1,5 @@
 // Tables Express : fonctionne hors ligne une fois installée
-const CACHE = "tables-express-v32";
+const CACHE = "tables-express-v33";
 const SHELL = [
   "./",
   "./index.html",
