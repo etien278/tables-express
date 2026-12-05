@@ -82,11 +82,15 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
 .fill{position:absolute;inset:0 auto 0 0;width:0;background:var(--good);transition:background .2s}
 .feedback{text-align:center;font-family:var(--display);font-weight:800;font-size:1.6rem;min-height:2.2rem}
 .ok{color:var(--good)}.ko{color:var(--bad)}.late{color:var(--mid)}
-.mic{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:700;color:var(--ink-soft);font-size:.95rem;min-height:1.5rem}
-.dot{width:12px;height:12px;border-radius:50%;background:var(--line-strong)}
-.dot.on{background:var(--margin);animation:pulse 1s infinite}
+.mic{display:flex;align-items:center;justify-content:center;min-height:3.6rem;visibility:hidden}
+.mic.on{visibility:visible}
+.micpill{display:inline-flex;align-items:center;gap:12px;background:var(--good);color:#fff;font-family:var(--display);font-weight:800;font-size:1.5rem;line-height:1;padding:10px 22px 10px 12px;border-radius:999px;box-shadow:0 4px 0 #157a41}
+.micicon{position:relative;display:grid;place-items:center;width:2.4rem;height:2.4rem;border-radius:50%;background:rgba(255,255,255,.22)}
+.micicon::after{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid #fff;opacity:0}
+.mic.on .micicon::after{animation:ring 1.2s ease-out infinite}
+@keyframes ring{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.7);opacity:0}}
 @keyframes pulse{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.dot.on{animation:none}.fill{transition:none}}
+@media (prefers-reduced-motion:reduce){.mic.on .micicon::after{animation:none}.fill{transition:none}}
 .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .pad button{font-family:var(--display);font-weight:800;font-size:1.6rem;padding:12px 0;border-radius:12px;border:2px solid var(--line-strong);background:var(--card);color:var(--ink);cursor:pointer}
 .pad button.go{background:var(--ink);color:#fff;border-color:var(--ink)}
@@ -262,7 +266,7 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
       <div class="feedback" id="feedback"></div>
       <p class="heard" id="heardText"></p>
       <button class="fix" id="fixBtn" hidden>J'avais dit juste</button>
-      <div class="mic" id="micLine"><span class="dot" id="dot"></span><span id="micText">Micro en attente</span></div>
+      <div class="mic" id="micLine" aria-live="polite"><span class="micpill"><span class="micicon" id="dot"><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg></span><span id="micText">Je t'écoute</span></span></div>
       <div class="pad" id="pad" hidden>
         <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
         <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
@@ -648,11 +652,11 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
     if(rec) return;
     rec = new SR();
     rec.lang="fr-FR"; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=3;
-    rec.onstart=()=>{ recRunning=true; recStartIdx=0; $("dot").classList.add("on"); $("micText").textContent="Je t'écoute"; };
-    rec.onend=()=>{ recRunning=false; $("dot").classList.remove("on"); if(wantRec){ try{rec.start();}catch(e){} } };
+    rec.onstart=()=>{ recRunning=true; recStartIdx=0; micState(true); };
+    rec.onend=()=>{ recRunning=false; micState(false); if(wantRec){ try{rec.start();}catch(e){} } };
     rec.onerror=e=>{
       if(e.error==="not-allowed"||e.error==="service-not-allowed"){
-        wantRec=false; $("micText").textContent="Micro refusé : passe au clavier.";
+        wantRec=false; micState(false);
         switchToPad();
       }
     };
@@ -710,7 +714,7 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
     const snap=idx; nativeWrongTimer=setTimeout(()=>{ if(active && idx===snap) finish(heard); },700);
     return true;
   }
-  function micState(on,text){ $("dot").classList.toggle("on",on); if(text) $("micText").textContent=text; }
+  function micState(on){ $("micLine").classList.toggle("on",!!on); }
   async function nativeSetup(){
     if(nativeReady) return true;
     try{
@@ -726,7 +730,7 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
       });
       await NativeSR.addListener("speech",()=>{ logMic("parole détectée"); inUtterance=true; utterStart=performance.now(); if(active && speechAt===null) speechAt=utterStart; if(active && $("feedback").textContent==="Pas compris, répète !") $("feedback").textContent=""; });
       await NativeSR.addListener("end",()=>{ logMic("fin de parole"); } );
-      await NativeSR.addListener("end",()=>micState(true,"Je réfléchis…"));
+      await NativeSR.addListener("end",()=>micState(false));
       await NativeSR.addListener("partial",d=>{ logMic("partiel : "+(d.matches||[]).join(" | ")); });
       await NativeSR.addListener("partial",d=>nativeHeard(d.matches,false));
       await NativeSR.addListener("result",d=>{ logMic("résultat : "+(d.matches||[]).join(" | ")); inUtterance=false; if(!nativeHeard(d.matches,true) && active) speechAt=null; });
@@ -824,6 +828,7 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
       $("heardText").textContent=""; $("fixBtn").hidden=true;
       $("count").textContent=""; $("fill").style.width="0";
       logMic("énoncé : "+a+" fois "+b);
+      if(NativeSR) micState(false);   // le micro est en pause pendant l'énoncé
       const ok=await sayCalc(a,b);
       if(!playing) return;
       if(ok && NativeSR && mode==="voice"){
@@ -871,7 +876,6 @@ input[type=text]:focus,button:focus-visible{outline:3px solid var(--mid);outline
     if(!active) return;
     $("count").textContent="Fini !"; $("count").classList.add("done");
     if(NativeSR && speechAt!==null && speechAt-qStart<LIMIT){
-      micState(true,"Je réfléchis…");
       graceTimer=setTimeout(()=>finish(null),1800);
       return;
     }
